@@ -1,0 +1,5 @@
+# Cloudflare's Deploy button uses this file to discover the required inputs.
+# For local development, copy it to .dev.vars and fill in separate values.
+# Never commit the real values or supply a shared example secret.
+SECRET=
+SETUP_TOKEN=

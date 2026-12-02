@@ -1,0 +1,63 @@
+{
+  "name": "selfcloak-app",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "build:worker": "npm run build && node scripts/build-worker.mjs",
+    "test:integration": "npm run build:worker && node --experimental-strip-types --test tests/integration.test.mjs",
+    "lint": "eslint .",
+    "format": "prettier --write \"**/*.{ts,tsx}\"",
+    "typecheck": "tsc -b && npm run typecheck:worker",
+    "preview": "vite preview",
+    "dev:worker": "npm run build:worker && wrangler dev --local --ip 127.0.0.1",
+    "verify:cloudflare": "npm run build:worker && wrangler deploy --dry-run",
+    "deploy": "npm run build:worker && wrangler deploy",
+    "test": "npm run build:worker && node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs",
+    "typecheck:worker": "wrangler types && tsc -p tsconfig.worker.json"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DB": {
+        "description": "Private D1 database for SelfCloak. Cloudflare can create it during deployment; the Worker initializes its tables on first access."
+      },
+      "SECRET": {
+        "description": "Private session-signing secret. Generate it using `openssl rand -hex 32`. Use the same value on redeploys."
+      },
+      "SETUP_TOKEN": {
+        "description": "One-time administrator setup token. Run `openssl rand -hex 32` again to generate a different value and save it privately for your first visit."
+      }
+    }
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.2",
+    "lucide-react": "^1.70.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6",
+    "esbuild": "^0.28.2",
+    "eslint": "^10",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.7",
+    "globals": "^17",
+    "miniflare": "^5.20260917.0-alpha",
+    "prettier": "^3.9.10",
+    "prettier-plugin-tailwindcss": "^0.8.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~6.0.2",
+    "typescript-eslint": "^8",
+    "vite": "^8",
+    "wrangler": "^4.134.0"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Verify this name does not target a Worker you want to preserve before deploying.
+  "name": "selfcloak",
+  "main": "worker-dist/_worker.js",
+  "compatibility_date": "2026-09-20",
+  "send_metrics": false,
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "PROJECT_NAME": "default",
+  },
+  // The Worker validates SECRET at runtime. SETUP_TOKEN is optional after onboarding.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cloak_db",
+    },
+  ],
+}
