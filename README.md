@@ -1,58 +1,66 @@
 # SelfCloak
 
-**Veja o que chega ao seu Worker.** O SelfCloak reúne registros de visitas, estatísticas e configurações de tráfego em um painel administrativo hospedado na sua conta Cloudflare. Os dados ficam no seu banco D1. O projeto não cobra mensalidade; os limites e custos da infraestrutura dependem do seu plano Cloudflare.
+**Consulte seus registros de visitas na sua conta Cloudflare.**
+
+Abra uma visita para conferir o caminho, o horário e os parâmetros recebidos. No mesmo painel, você pode montar links com UTMs e guardar rascunhos HTML para revisar antes de publicar. O SelfCloak roda em Cloudflare Workers, usa o seu banco D1 e não cobra assinatura.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Fleobbortoluzzi%2Fselfcloak)
 
-[Instale na Cloudflare](#instale-na-cloudflare) · [Experimente localmente](#experimente-localmente) · [Perguntas frequentes](#perguntas-frequentes)
+[Como instalar](#instale-na-cloudflare) · [Compare as opções](#selfcloak-the-white-rabbit-e-cloakup) · [Rode localmente](#experimente-localmente)
 
-![Painel do SelfCloak exibindo o resumo de tráfego e uma tabela de visitas](docs/painel.png)
+![Painel do SelfCloak com totais, países mais frequentes e uma tabela de visitas recentes](docs/painel.png)
 
-*Captura com dados de demonstração.*
+*Captura com dados de demonstração. Uma instalação nova começa sem registros; esta versão consulta os dados já disponíveis no D1 e não coleta novas visitas.*
 
 ## O que você pode fazer
 
-- **Entenda o volume de tráfego.** Compare os totais registrados, veja os países mais frequentes e consulte os motivos presentes nos registros.
-- **Investigue uma visita.** Abra os detalhes de cada linha para conferir caminho, horário e os demais metadados disponíveis.
-- **Prepare links com UTMs.** Gere links a partir de uma URL pública e dos parâmetros de campanha. O gerador não sincroniza contas nem busca resultados de anúncios.
-- **Confira uma página antes de usá-la.** O Openpage guarda arquivos HTML no D1 e abre uma prévia isolada dentro do painel.
-- **Controle o acesso ao painel.** O primeiro cadastro exige um token único da instalação. Depois disso, o acesso usa o e-mail e a senha da conta administradora.
+- **Da visão geral aos detalhes da visita.** Veja os países mais frequentes ou abra uma linha para conferir caminho, origem e parâmetros, quando disponíveis no registro.
+- **Gere o link da próxima campanha.** Salve a URL de destino, escolha um modelo de UTM para Meta ou Google Ads e copie o link completo ou só o sufixo de rastreamento.
+- **Revise um HTML em privado.** O Openpage guarda dois rascunhos independentes no D1 e mostra a prévia dentro do painel.
 
-## Como funciona
+## SelfCloak, The White Rabbit e CloakUp
 
-1. **O Worker serve o painel.** Abra `/admin` para acessar a interface React e sua API na mesma origem. O build incorpora os arquivos do painel, incluindo a fonte Bricolage Grotesque.
-2. **O D1 guarda os dados.** O binding `DB` fornece o banco usado pela aplicação. As tabelas são criadas no primeiro acesso à configuração, e o painel indica quando a conexão está indisponível.
-3. **Você administra a instalação.** A configuração distribuída usa modo somente painel. É possível consultar dados existentes e testar o fluxo administrativo sem abrir uma rota pública de tráfego ou gerar novas visitas.
+Comece pelo que você precisa fazer. O SelfCloak é um painel para consultar dados existentes e preparar links. The White Rabbit e CloakUp vendem serviços de filtragem de tráfego. A versão pública do SelfCloak não filtra nem roteia visitas e não substitui esses serviços.
+
+| Produto | Finalidade | Modelo de cobrança |
+| --- | --- | --- |
+| **SelfCloak** | Consulta de registros no D1, links com UTMs e prévia privada de HTML. | Sem assinatura do projeto. Workers e D1 seguem os [limites](https://developers.cloudflare.com/workers/platform/limits/) e [preços](https://developers.cloudflare.com/d1/platform/pricing/) da sua conta Cloudflare. |
+| **The White Rabbit** | Serviço de filtragem de tráfego. | [Planos com franquias mensais de cliques](https://help.thewhiterabbit.app/pt-br/article/como-funcionam-nossos-planos-e-upgrades-7gl1a2/) e limites de domínios por plano. |
+| **CloakUp** | Serviço de filtragem de tráfego. | [Planos mensais com franquias de requisições](https://cloakup.me/br/pricing) e cobrança por excedente. |
+
+Cliques, requisições e uso de infraestrutura são unidades diferentes. Consulte as páginas oficiais para ver os limites e valores atuais.
+
+Se você precisa **começar a medir um site do zero**, o [Cloudflare Web Analytics](https://www.cloudflare.com/web-analytics/) coleta métricas como visualizações de página e páginas visitadas. Ele funciona separadamente do SelfCloak.
 
 ## Instale na Cloudflare
 
-O fluxo **Deploy to Cloudflare** usa o [Workers Builds](https://developers.cloudflare.com/workers/platform/deploy-buttons/) para copiar o repositório, fazer o build e provisionar o D1 na sua conta. Você não precisa criar o banco, preencher um ID ou rodar SQL.
+O botão **Deploy to Cloudflare** usa o [Workers Builds](https://developers.cloudflare.com/workers/platform/deploy-buttons/) para copiar o repositório, compilar o Worker e provisionar o D1. O Worker cria as tabelas no primeiro acesso, sem SQL manual.
 
-1. Autorize a conexão entre GitHub e Cloudflare e confirme os nomes do Worker e do banco sugeridos na tela de deploy.
-2. Preencha `SECRET` e `SETUP_TOKEN` com **dois valores privados e independentes**, gerados executando `openssl rand -hex 32` duas vezes. Guarde o `SETUP_TOKEN` para o primeiro acesso. O repositório não contém valores padrão.
-3. Confirme o deploy e abra a URL `workers.dev` indicada no painel da Cloudflare. Ela redireciona para `/admin`. Use o token para criar sua conta administradora; o Worker prepara as tabelas do D1 no primeiro acesso.
+1. Clique no botão, autorize a conexão entre GitHub e Cloudflare e confirme os nomes do Worker e do banco.
+2. Execute `openssl rand -hex 32` duas vezes. Preencha `SECRET` e `SETUP_TOKEN` com os dois valores diferentes e guarde o token em local privado.
+3. Confirme o deploy e abra a URL `workers.dev` indicada pela Cloudflare. Ela leva a `/admin`, onde você usa o `SETUP_TOKEN` para cadastrar a conta administradora.
 
-Depois do cadastro, o `SETUP_TOKEN` pode ser removido da instalação. Mantenha o `SECRET`: trocar esse valor encerra as sessões existentes. O pacote publica o painel administrativo, sem roteamento público de campanhas.
+Depois do cadastro, você pode remover o `SETUP_TOKEN`. Mantenha o `SECRET`; trocá-lo encerra as sessões existentes.
 
 ## Experimente localmente
 
-Você precisa de Node.js 22.13 ou posterior (recomendado: 24 LTS), npm e OpenSSL. Não precisa conectar uma conta Cloudflare para o teste local.
+Use Node.js 22.13 ou posterior (24 LTS recomendado), npm e OpenSSL. O ambiente local funciona sem uma conta Cloudflare.
 
 ```sh
 npm ci
 ```
 
-Crie `.dev.vars` a partir de [`.dev.vars.example`](.dev.vars.example), sem sobrescrever um arquivo já existente. Gere **dois** valores independentes com `openssl rand -hex 32`: um para `SECRET`, usado nas sessões, e outro para `SETUP_TOKEN`, usado no primeiro cadastro. Não envie esse arquivo ao Git.
+Crie `.dev.vars` a partir de [`.dev.vars.example`](.dev.vars.example). Preencha `SECRET` e `SETUP_TOKEN` com dois valores diferentes, gerados separadamente com `openssl rand -hex 32`. Mantenha `.dev.vars` fora do Git.
 
 ```sh
 npm run dev:worker
 ```
 
-Abra <http://localhost:8787/admin>. Se o banco local estiver vazio, informe o token de instalação e cadastre a conta administradora. Se já houver uma conta, faça login com as credenciais existentes.
+Abra <http://localhost:8787/admin>. Em um banco novo, use o token para criar a conta administradora. Se já houver uma conta, faça login com as credenciais existentes.
 
-Para editar a interface com recarregamento automático, mantenha o Worker local em execução e rode `npm run dev` em outro terminal. O Vite encaminha as chamadas da API ao Worker local.
+Para editar a interface com recarregamento automático, deixe o Worker ligado e rode `npm run dev` em outro terminal. O Vite encaminha as chamadas da API ao Worker local.
 
-### Confira o pacote Cloudflare
+### Teste o build
 
 ```sh
 npm run lint
@@ -61,18 +69,14 @@ npm test
 npm run verify:cloudflare
 ```
 
-O último comando compila `worker-dist/_worker.js` e confere a configuração de Workers e D1 com `wrangler deploy --dry-run`. Ele não publica o pacote nem cria recursos de produção. Use os segredos da instalação de destino para um ambiente remoto; `.dev.vars` é exclusivamente local.
+`npm run verify:cloudflare` compila `worker-dist/_worker.js` e roda `wrangler deploy --dry-run`. O comando não publica o Worker nem cria recursos de produção.
 
 ## Perguntas frequentes
 
-**Onde ficam as informações?** No D1 da sua instalação. Registros de visitas podem incluir IP, caminho, parâmetros de URL e outros metadados. Revise as obrigações de privacidade e defina o tempo de retenção apropriado antes de operar com dados reais.
+**Onde ficam os dados?** No D1 da sua instalação. Os registros podem incluir IP, caminho e parâmetros de URL. Antes de usar dados reais, defina por quanto tempo você precisa guardá-los e quem deve ter acesso ao painel.
 
-**Posso usar minha instalação anterior?** Preserve o binding `DB` e o `PROJECT_NAME` ao atualizar: esse valor define o prefixo das tabelas. Contas já criadas não precisam de `SETUP_TOKEN`. Faça backup antes de atualizar uma instalação que contenha dados reais.
+**O gerador de UTMs se conecta às minhas contas de anúncios?** Ele monta o link a partir da URL e dos modelos de parâmetros. Não sincroniza contas nem importa resultados de Meta ou Google Ads.
 
-**Isso libera recursos ilimitados no Cloudflare?** Não. Os serviços continuam sujeitos aos [limites de Workers](https://developers.cloudflare.com/workers/platform/limits/) e ao [preço e às cotas do D1](https://developers.cloudflare.com/d1/platform/pricing/).
+**Posso reaproveitar o banco de uma instalação anterior?** Em uma atualização do SelfCloak, preserve o binding `DB` e o `PROJECT_NAME`, que define o prefixo das tabelas. Faça backup antes de atualizar. Atualmente não há importador para The White Rabbit ou CloakUp.
 
-**Posso redistribuir o projeto?** A publicação gratuita é a intenção do projeto. Os termos de reutilização e redistribuição ainda precisam ser definidos em uma licença. A fonte incorporada possui [licença SIL Open Font License](src/assets/fonts/OFL-Bricolage-Grotesque.txt).
-
----
-
-Quer avaliar o painel? [Rode o SelfCloak localmente](#experimente-localmente) e confira o estado do seu banco em `/admin`.
+**Posso redistribuir o código?** O código está disponível publicamente, mas o projeto ainda não define uma licença de redistribuição. A fonte Bricolage Grotesque tem [licença SIL Open Font License](src/assets/fonts/OFL-Bricolage-Grotesque.txt).
