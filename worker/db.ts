@@ -28,6 +28,21 @@ export function isDbConfigured(env: DatabaseEnv): env is DatabaseEnv & { DB: Dat
     return Boolean(env.DB);
 }
 
+function loginLimitStatements(prefix: string): string[] {
+    return [
+        `CREATE TABLE IF NOT EXISTS \`${prefix}_login_limits\` (
+            key TEXT PRIMARY KEY,
+            count INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+        )`,
+        `CREATE INDEX IF NOT EXISTS \`${prefix}_login_expiry\` ON \`${prefix}_login_limits\` (expires_at)`,
+    ];
+}
+
+export async function setupLoginLimits(env: DatabaseEnv & { DB: DatabaseLike }): Promise<void> {
+    await env.DB.batch(loginLimitStatements(getPrefix(env)).map(statement => env.DB.prepare(statement)));
+}
+
 function setupStatements(prefix: string): string[] {
     return [
         `CREATE TABLE IF NOT EXISTS \`${prefix}_config\` (
@@ -35,12 +50,7 @@ function setupStatements(prefix: string): string[] {
             data TEXT NOT NULL CHECK (json_valid(data)),
             revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
         )`,
-        `CREATE TABLE IF NOT EXISTS \`${prefix}_login_limits\` (
-            key TEXT PRIMARY KEY,
-            count INTEGER NOT NULL,
-            expires_at INTEGER NOT NULL
-        )`,
-        `CREATE INDEX IF NOT EXISTS \`${prefix}_login_expiry\` ON \`${prefix}_login_limits\` (expires_at)`,
+        ...loginLimitStatements(prefix),
         `CREATE TABLE IF NOT EXISTS \`${prefix}_logs\` (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             ts INTEGER DEFAULT (cast(unixepoch() * 1000 as integer)),

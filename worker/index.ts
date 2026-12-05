@@ -6,6 +6,8 @@ import { panel } from './panel.ts';
 import { HttpError } from './validation.ts';
 import { json } from './auth.ts';
 import type { WorkerEnv } from './env.ts';
+import { runRetention } from './maintenance.ts';
+import { RETENTION_CRON } from './maintenance-contract.ts';
 
 function getErrorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -15,7 +17,7 @@ function getErrorMessage(error: unknown): string {
 
 async function handleAdmin(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
     if (url.pathname.startsWith('/admin/api/')) {
-        if (!env.DB) throw new HttpError(503, 'D1 database is not bound as DB. Check Worker bindings.');
+        if (!env.DB) throw new HttpError(503, 'D1 database is not bound as DB. Check Worker bindings.', 'D1_NOT_BOUND');
         return handleAdminAPI(request, env, url.pathname);
     }
     return new Response(panel, {
@@ -26,6 +28,9 @@ async function handleAdmin(request: Request, env: WorkerEnv, url: URL): Promise<
 // MAIN ENTRY
 
 const worker: ExportedHandler<WorkerEnv> = {
+    async scheduled(controller, env) {
+        if (controller.cron === RETENTION_CRON) await runRetention(env, controller.scheduledTime);
+    },
     async fetch(request: Request, env: WorkerEnv): Promise<Response> {
         const url = new URL(request.url);
         if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
@@ -38,7 +43,7 @@ const worker: ExportedHandler<WorkerEnv> = {
             // Keep the panel accessible so configuration errors can be shown there.
             if (url.pathname.startsWith('/admin/api/')) {
                 try { requireSecret(env); }
-                catch (error) { throw new HttpError(500, getErrorMessage(error)); }
+                catch (error) { throw new HttpError(500, getErrorMessage(error), 'SECRET_NOT_CONFIGURED'); }
             }
             if (request.method === 'HEAD' && url.pathname.startsWith('/admin/api/')) {
                 response = new Response(null, { status: 405, headers: { Allow: 'GET, POST, DELETE' } });
@@ -54,7 +59,7 @@ const worker: ExportedHandler<WorkerEnv> = {
             const status = error instanceof HttpError ? error.status : 503;
             const message = error instanceof HttpError ? error.message : 'Service temporarily unavailable. Please try again.';
             response = url.pathname.startsWith('/admin/api/')
-                ? json({ error: message }, status)
+                ? json({ error: message, code: error instanceof HttpError ? error.code : undefined }, status)
                 : new Response(message, { status, headers: { 'Content-Type': 'text/plain;charset=UTF-8' } });
         }
         // Responses depend on visitor rules/authentication; never share them through caches.

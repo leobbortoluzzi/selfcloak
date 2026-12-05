@@ -15,6 +15,7 @@ import {
   FileCode2,
   KeyRound,
   Link2,
+  ServerCog,
   ShieldCheck,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -22,13 +23,11 @@ import { ThemeToggle } from "@/components/theme-toggle"
 import { Visits } from "@/components/visits"
 import { Settings } from "@/components/settings"
 import { Openpage, Security, Utms } from "@/components/tools"
+import { Installation, Retention } from "@/components/installation"
+import type { InstallationStatus } from "../../worker/maintenance-contract"
 
 import { adminApi, AdminApiError, errorMessage } from "@/lib/admin-api"
-import {
-  LOG_PAGE_SIZE,
-  useTraffic,
-  type DatabaseStatus,
-} from "@/lib/use-traffic"
+import { LOG_PAGE_SIZE, useTraffic } from "@/lib/use-traffic"
 import { useAdminConfig } from "@/lib/use-admin-config"
 
 const pages = {
@@ -57,6 +56,11 @@ const pages = {
     icon: FileCode2,
     description: "Upload and preview HTML files.",
   },
+  installation: {
+    label: "Installation",
+    icon: ServerCog,
+    description: "Check your Cloudflare setup and choose how long to keep visit records.",
+  },
   security: {
     label: "Security",
     icon: KeyRound,
@@ -69,7 +73,7 @@ const groups = [
     label: "Configure",
     pages: ["configuration", "utm", "openpage"],
   },
-  { label: "Account", pages: ["security"] },
+  { label: "Administration", pages: ["installation", "security"] },
 ] as const
 
 type Page = keyof typeof pages
@@ -87,9 +91,8 @@ export function Workspace({
   const [page, setPage] = useState<Page>("overview")
   const [offset, setOffset] = useState(0)
   const [refresh, setRefresh] = useState(0)
-  const [database, setDatabase] = useState<DatabaseStatus>()
+  const [installation, setInstallation] = useState<{ refresh: number; data?: InstallationStatus; error?: string }>()
   const [databaseRefresh, setDatabaseRefresh] = useState(0)
-  const [databaseError, setDatabaseError] = useState("")
   const [action, setAction] = useState<"setup" | "clear" | "logout">()
   const [error, setError] = useState("")
   const [setupSql, setSetupSql] = useState("")
@@ -106,16 +109,14 @@ export function Workspace({
 
   useEffect(() => {
     const controller = new AbortController()
-    adminApi<DatabaseStatus>("db/status", { signal: controller.signal })
+    adminApi<InstallationStatus>("installation", { signal: controller.signal })
       .then((data) => {
         if (controller.signal.aborted) return
-        setDatabase(data)
-        setDatabaseError("")
+        setInstallation({ refresh: databaseRefresh, data })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
-        setDatabase(undefined)
-        setDatabaseError(errorMessage(error))
+        setInstallation({ refresh: databaseRefresh, error: errorMessage(error) })
       })
     return () => controller.abort()
   }, [databaseRefresh])
@@ -162,6 +163,7 @@ export function Workspace({
         await adminApi("logs", { method: "DELETE" })
         setOffset(0)
         refreshTraffic()
+        refreshStatus()
       }
     } catch (error) {
       if (next === "setup" && error instanceof AdminApiError)
@@ -180,12 +182,12 @@ export function Workspace({
     )
   }
 
-  const alert = error || databaseError || traffic?.error
-  const connection = database?.connected
-    ? "connected"
-    : database || databaseError
-      ? "unavailable"
-      : "loading"
+  const checking = installation?.refresh !== databaseRefresh
+  const database = installation?.data?.database
+  const databaseError = installation?.error ?? ""
+  const alert = error || (page !== "installation" && (databaseError || traffic?.error))
+  const connection = checking ? "loading" : database?.state ?? "unavailable"
+  const needsSetup = database?.state === "connected" && Object.values(database.tables).some((exists) => !exists)
 
   return (
     <div className="shell">
@@ -275,13 +277,15 @@ export function Workspace({
                 ? "Checking D1…"
                 : connection === "connected"
                   ? "D1 connected"
-                  : "D1 unavailable"}
+                  : connection === "missing"
+                    ? "D1 not bound"
+                    : "D1 unavailable"}
             </div>
             <ThemeToggle />
           </div>
         </header>
         <div className="content">
-          <div className="page-header">
+          <div className="page-header" data-page={page}>
             <div>
               <p className="eyebrow">
                 {
@@ -295,6 +299,11 @@ export function Workspace({
               </h1>
               <p>{pages[page].description}</p>
             </div>
+            {page === "installation" && (
+              <Button disabled={adminBusy || checking} onClick={refreshStatus}>
+                <RefreshCw aria-hidden="true" /> {checking ? "Checking…" : "Check again"}
+              </Button>
+            )}
             {(page === "overview" || page === "logs") && (
               <Button
                 variant="outline"
@@ -323,27 +332,19 @@ export function Workspace({
               {alert}
             </div>
           )}
-          {database &&
-            (!database.connected ||
-              !database.tables?.visits ||
-              !database.tables?.openpages) && (
-              <div className="notice">
-                <Database />{" "}
-                <span>
-                  {database.error ||
-                    "Database is unavailable or its tables need setup."}
-                </span>
-                {database.configured && database.connected && (
-                  <Button
-                    disabled={adminBusy}
-                    variant="outline"
-                    onClick={() => void runAction("setup")}
-                  >
-                    Setup database
-                  </Button>
-                )}
-              </div>
-            )}
+          {page !== "installation" && !checking && database && (database.state !== "connected" || needsSetup) && (
+            <div className="notice">
+              <Database aria-hidden="true" />
+              <span>{needsSetup ? "Database tables need setup." : "The database is unavailable."}</span>
+              <Button variant="outline" onClick={() => navigate("installation")}>Open installation checks</Button>
+            </div>
+          )}
+          {page === "installation" && (
+            <div className="maintenance-stack">
+              <Installation status={checking ? undefined : installation?.data} error={checking ? "" : databaseError} busy={adminBusy} onSetup={() => void runAction("setup")} />
+              <Retention key={databaseRefresh} />
+            </div>
+          )}
           {setupSql && (
             <div className="settings-card">
               <h2>Manual database setup</h2>

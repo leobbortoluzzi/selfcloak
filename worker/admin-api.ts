@@ -7,6 +7,7 @@ import { HttpError, readJSON, validatePassword, normalizeEmail, validateConfigPa
 import { getConfig, saveConfig } from './config.ts';
 import { authenticatedConfig, json, withCookie, sessionCookie, reserveLoginAttempt, clearRateLimit } from './auth.ts';
 import { PLATFORM_PRESETS } from './tracking-presets.ts';
+import { getRetention, inspectInstallation, saveRetention } from './maintenance.ts';
 import {
     isDbConfigured,
     fetchLogs as dbFetchLogs,
@@ -88,9 +89,10 @@ export async function handleAdminAPI(request: Request, env: WorkerEnv, pathname:
         const rl = await reserveLoginAttempt(env, ip);
         if (!rl.allowed) {
             return json({
-                error: `Too many login attempts. Try again in ${Math.ceil(rl.retryAfter / 60)} minutes.`,
-                retryAfter: rl.retryAfter
-            }, 429);
+                error: 'Too many login attempts. Wait before trying again.',
+                code: 'LOGIN_RATE_LIMITED',
+                retryAfter: rl.retryAfter,
+            }, 429, { 'Retry-After': String(rl.retryAfter) });
         }
 
         const body = await readJSON(request);
@@ -124,7 +126,12 @@ export async function handleAdminAPI(request: Request, env: WorkerEnv, pathname:
         return withCookie(json({ ok: true }), ['oc_token', 'sc_token'].map(name => sessionCookie('', request, { clear: true, name })));
 
     if (pathname === '/admin/api/check' && method === 'GET') {
-        const config = await getConfig(env);
+        const config = await getConfig(env).catch(async (error: unknown) => {
+            const result = await dbTestConnection(env);
+            if (!result.connected) throw new HttpError(503, 'Could not connect to D1.', 'D1_UNAVAILABLE');
+            if (error instanceof HttpError) throw new HttpError(error.status, error.message, 'CONFIG_UNAVAILABLE');
+            throw error;
+        });
         return json({
             authed: !!await authenticatedConfig(request, env, config),
             setup: config.password_hash ? 'configured' : isSetupTokenConfigured(env.SETUP_TOKEN) ? 'available' : 'disabled',
@@ -209,6 +216,14 @@ export async function handleAdminAPI(request: Request, env: WorkerEnv, pathname:
             await dbDeleteLogs(env);
         }
         return json({ ok: true });
+    }
+
+    if (pathname === '/admin/api/installation' && method === 'GET') return json(await inspectInstallation(env));
+
+    if (pathname === '/admin/api/retention' && method === 'GET') return json(await getRetention(env));
+    if (pathname === '/admin/api/retention' && method === 'POST') {
+        const { days, revision } = await readJSON(request);
+        return json(await saveRetention(env, days, revision));
     }
 
     // ── D1 status ──

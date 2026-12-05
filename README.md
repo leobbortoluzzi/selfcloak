@@ -17,6 +17,9 @@ Abra uma visita para conferir o caminho, o horário e os parâmetros recebidos. 
 - **Da visão geral aos detalhes da visita.** Veja os países mais frequentes ou abra uma linha para conferir caminho, origem e parâmetros, quando disponíveis no registro.
 - **Gere o link da próxima campanha.** Salve a URL de destino, escolha um modelo de UTM para Meta ou Google Ads e copie o link completo ou só o sufixo de rastreamento.
 - **Revise um HTML em privado.** O Openpage guarda dois rascunhos independentes no D1 e mostra a prévia dentro do painel.
+- **Diagnostique a instalação.** A tela **Installation** verifica a conexão com o D1, as tabelas e a presença de registros, e indica como corrigir problemas de configuração.
+- **Defina a retenção das visitas.** Escolha por quanto tempo guardar os registros e confira quantos foram excluídos na última execução.
+- **Proteja o acesso ao painel.** Cada IP tem até cinco tentativas de login em 15 minutos. O painel mostra quanto tempo falta para tentar novamente.
 
 ## SelfCloak, The White Rabbit e CloakUp
 
@@ -41,6 +44,10 @@ O botão **Deploy to Cloudflare** usa o [Workers Builds](https://developers.clou
 3. Confirme o deploy e abra a URL `workers.dev` indicada pela Cloudflare. Ela leva a `/admin`, onde você usa o `SETUP_TOKEN` para cadastrar a conta administradora.
 
 Depois do cadastro, você pode remover o `SETUP_TOKEN`. Mantenha o `SECRET`; trocá-lo encerra as sessões existentes.
+
+### Retenção automática de visitas
+
+A retenção começa desligada, inclusive ao atualizar uma instalação existente. Para ativá-la, abra **Installation → Visit retention**, escolha um prazo entre 1 e 365 dias e salve. O [Cron Trigger do Worker](https://developers.cloudflare.com/workers/configuration/cron-triggers/) roda no início de cada hora em UTC e remove até 5.000 visitas expiradas por execução, começando pelas mais antigas. As configurações e os rascunhos do Openpage são preservados.
 
 ## Experimente localmente
 
@@ -79,4 +86,4 @@ npm run verify:cloudflare
 
 **Posso reaproveitar o banco de uma instalação anterior?** Em uma atualização do SelfCloak, preserve o binding `DB` e o `PROJECT_NAME`, que define o prefixo das tabelas. Faça backup antes de atualizar. Atualmente não há importador para The White Rabbit ou CloakUp.
 
-**Posso redistribuir o código?** O código está disponível publicamente, mas o projeto ainda não define uma licença de redistribuição. A fonte Bricolage Grotesque tem [licença SIL Open Font License](src/assets/fonts/OFL-Bricolage-Grotesque.txt).
+**Posso redistribuir o código?** O código está disponível publicamente, mas o projeto ainda não define uma licença de redistribuição. As fontes Geist e Geist Mono são incorporadas ao Worker e usam a [SIL Open Font License](src/assets/fonts/OFL-Geist.txt).

@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { resolve } from "node:path"
 import { readFile } from "node:fs/promises"
 import { createTestWorker, TEST_SETUP_TOKEN } from "./worker-fixture.ts"
+import { RETENTION_BATCH_SIZE, RETENTION_CRON } from "../worker/maintenance-contract.ts"
 
 test("integrated Worker serves the React panel and keeps its API operational", async () => {
   const worker = await createTestWorker()
@@ -186,5 +187,126 @@ test("the panel can report a missing D1 binding", async (t) => {
     "https://test.invalid/admin/api/check"
   )
   assert.equal(check.status, 503)
-  assert.match((await check.json()).error, /D1 database is not bound/)
+  const issue = await check.json()
+  assert.equal(issue.code, "D1_NOT_BOUND")
+  assert.match(issue.error, /D1 database is not bound/)
+})
+
+const maintenanceAccount = { email: "admin@example.test", password: "local test password" }
+
+function maintenanceApi(worker) {
+  let cookie = ""
+  return async (path, body) => {
+    const response = await worker.dispatchFetch(`https://test.invalid/admin/api/${path}`, {
+      method: body ? "POST" : "GET",
+      headers: { cookie, "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.1" },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    })
+    cookie = response.headers.get("Set-Cookie")?.split(";")[0] ?? cookie
+    return { status: response.status, headers: response.headers, data: await response.json() }
+  }
+}
+
+test("installation checks identify missing tables, empty storage and existing records", async (t) => {
+  const worker = await createTestWorker()
+  t.after(() => worker.dispose())
+  const api = maintenanceApi(worker)
+  assert.equal((await api("installation")).status, 401)
+  assert.equal((await api("setup", { ...maintenanceAccount, setupToken: TEST_SETUP_TOKEN })).status, 200)
+  assert.equal((await api("login", maintenanceAccount)).status, 200)
+  const db = await worker.getD1Database("DB")
+  const complete = { visits: true, openpages: true, loginLimits: true }
+  const inspect = async () => {
+    const { status, data } = await api("installation")
+    assert.equal(status, 200)
+    assert.ok(data.checkedAt > 0)
+    return data.database
+  }
+  assert.deepEqual(await inspect(), { state: "connected", tables: complete, visits: "empty" })
+  await db.prepare("DROP TABLE review_logs").run()
+  assert.deepEqual(await inspect(), { state: "connected", tables: { ...complete, visits: false }, visits: "missing" })
+  assert.equal((await api("db/setup", {})).status, 200)
+  await db.prepare("INSERT INTO review_logs (ts) VALUES (?)").bind(Date.now()).run()
+  assert.deepEqual(await inspect(), { state: "connected", tables: complete, visits: "present" })
+})
+
+test("the compiled panel Worker applies login limits to an existing D1 installation", async (t) => {
+  const worker = await createTestWorker()
+  t.after(() => worker.dispose())
+  const api = maintenanceApi(worker)
+  assert.equal((await api("setup", { ...maintenanceAccount, setupToken: TEST_SETUP_TOKEN })).status, 200)
+  const db = await worker.getD1Database("DB")
+  await db.prepare("DROP TABLE review_login_limits").run()
+  const wrong = { ...maintenanceAccount, password: "wrong test password" }
+  const attempts = await Promise.all(Array.from({ length: 8 }, () => api("login", wrong)))
+  assert.equal(attempts.filter(({ status }) => status === 401).length, 5)
+  const blocked = attempts.filter(({ status }) => status === 429)
+  assert.equal(blocked.length, 3)
+  for (const { headers, data } of blocked) {
+    assert.equal(data.code, "LOGIN_RATE_LIMITED")
+    assert.equal(Number(headers.get("Retry-After")), data.retryAfter)
+    assert.ok(data.retryAfter > 0 && data.retryAfter <= 900)
+  }
+  await db.prepare("UPDATE review_login_limits SET expires_at = 0").run()
+  assert.equal((await api("login", wrong)).status, 401)
+  assert.equal((await api("login", maintenanceAccount)).status, 200)
+  assert.equal(await db.prepare("SELECT COUNT(*) AS total FROM review_login_limits").first("total"), 0)
+})
+
+test("the scheduled Worker applies retention in bounded, idempotent batches", async (t) => {
+  const worker = await createTestWorker({ unsafeTriggerHandlers: true })
+  t.after(() => worker.dispose())
+  const api = maintenanceApi(worker)
+  assert.equal((await api("retention", { days: 30, revision: 0 })).status, 401)
+  assert.equal((await api("setup", { ...maintenanceAccount, setupToken: TEST_SETUP_TOKEN })).status, 200)
+  assert.equal((await api("login", maintenanceAccount)).status, 200)
+  const db = await worker.getD1Database("DB")
+  await db.prepare("INSERT INTO review_openpage (type, html) VALUES ('safe', '<h1>Draft</h1>')").run()
+  const hour = 3_600_000
+  const at = Date.UTC(2026, 11, 1)
+  const cutoff = at - 30 * 24 * hour
+  const total = () => db.prepare("SELECT COUNT(*) AS total FROM review_logs").first("total")
+  const run = async (time, cron = RETENTION_CRON) => {
+    const params = new URLSearchParams({ cron, time: String(time), format: "json" })
+    const response = await worker.dispatchFetch(`http://localhost/cdn-cgi/local/scheduled?${params}`)
+    return { status: response.status, outcome: (await response.json()).outcome }
+  }
+  const completed = { status: 200, outcome: "ok" }
+  await db.prepare(`WITH RECURSIVE rows(n) AS (
+    SELECT 1 UNION ALL SELECT n + 1 FROM rows WHERE n <= ?
+  ) INSERT INTO review_logs (ts) SELECT ? - n FROM rows`)
+    .bind(RETENTION_BATCH_SIZE, cutoff).run()
+  await db.prepare("INSERT INTO review_logs (ts) VALUES (?), (?), (NULL)").bind(cutoff, at).run()
+  assert.deepEqual((await api("retention")).data, { days: null, revision: 0, lastRun: null })
+  assert.deepEqual(await run(at), completed)
+  assert.equal(await total(), RETENTION_BATCH_SIZE + 4)
+
+  assert.equal((await api("retention", { days: 366, revision: 0 })).status, 400)
+  assert.equal((await api("retention", { days: 30, revision: 0 })).status, 200)
+  assert.equal((await api("retention", { days: 7, revision: 0 })).status, 409)
+  assert.deepEqual(await run(at, "*/5 * * * *"), completed)
+  assert.equal(await total(), RETENTION_BATCH_SIZE + 4)
+  assert.deepEqual(await run(at), completed)
+  assert.deepEqual(await run(at), completed)
+  assert.deepEqual((await api("retention")).data, {
+    days: 30, revision: 1, lastRun: { at, status: "success", deleted: RETENTION_BATCH_SIZE },
+  })
+  assert.deepEqual((await db.prepare("SELECT ts FROM review_logs ORDER BY ts ASC").all()).results.map(row => row.ts),
+    [null, cutoff - 1, cutoff, at])
+
+  await db.prepare("ALTER TABLE review_logs RENAME TO backup_logs").run()
+  const failure = await run(at + hour)
+  assert.equal(failure.status, 500)
+  assert.deepEqual((await api("retention")).data.lastRun, { at: at + hour, status: "failed" })
+  await db.prepare("ALTER TABLE backup_logs RENAME TO review_logs").run()
+  assert.deepEqual(await run(at + hour), completed)
+  assert.deepEqual((await api("retention")).data.lastRun, { at: at + hour, status: "success", deleted: 2 })
+
+  assert.equal((await api("retention", { days: null, revision: 1 })).status, 200)
+  await db.prepare("INSERT INTO review_logs (ts) VALUES (?)").bind(cutoff - 1).run()
+  assert.deepEqual(await run(at + 3 * hour), completed)
+  assert.equal(await total(), 3)
+  assert.equal((await api("retention")).data.days, null)
+  assert.equal(await db.prepare("SELECT html FROM review_openpage").first("html"), "<h1>Draft</h1>")
+  assert.equal((await api("check")).data.authed, true)
 })

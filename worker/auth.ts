@@ -5,7 +5,7 @@
 import { verifyToken, requireSecret } from './crypto.ts';
 import { getConfig } from './config.ts';
 import { HttpError } from './validation.ts';
-import { getPrefix } from './db.ts';
+import { getPrefix, setupLoginLimits } from './db.ts';
 import type { Config, StorageEnv } from './types.ts';
 
 export function getTokenFromRequest(request: Request): string | null {
@@ -27,8 +27,12 @@ export async function authenticatedConfig(request: Request, env: StorageEnv & { 
     return config.password_hash && await verifyToken(token, secret, config.session_version) ? config : null;
 }
 
-export const json = (data: unknown, status = 200): Response =>
-    new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json;charset=UTF-8', 'Cache-Control': 'no-store' } });
+export function json(data: unknown, status = 200, extraHeaders?: HeadersInit): Response {
+    const headers = new Headers(extraHeaders);
+    headers.set('Content-Type', 'application/json;charset=UTF-8');
+    headers.set('Cache-Control', 'no-store');
+    return new Response(JSON.stringify(data), { status, headers });
+}
 
 export function withCookie(res: Response, cookie: string | string[]): Response {
     const h = new Headers(res.headers);
@@ -76,25 +80,31 @@ export interface RateLimitResult {
 
 export async function reserveLoginAttempt(env: StorageEnv, ip: string): Promise<RateLimitResult> {
     if (!env.DB) throw new HttpError(503, 'Login requires D1.');
+    const db = env.DB;
     const key = await hashIP(ip), now = Math.floor(Date.now() / 1000);
     const table = `${getPrefix(env)}_login_limits`;
+    // Reserve before checking credentials so parallel requests cannot share a slot.
+    const reserve = () => db.prepare(`INSERT INTO \`${table}\` (key, count, expires_at) VALUES (?, 1, ?)
+        ON CONFLICT(key) DO UPDATE SET
+            count = CASE WHEN expires_at <= ? THEN 1 ELSE count + 1 END,
+            expires_at = CASE WHEN expires_at <= ? THEN excluded.expires_at ELSE expires_at END
+        WHERE expires_at <= ? OR count < ? RETURNING count, expires_at`)
+        .bind(key, now + WINDOW_SECONDS, now, now, now, MAX_ATTEMPTS)
+        .first<{ count: number; expires_at: number }>();
     try {
-        // Reserve before checking credentials; parallel requests cannot share a slot.
-        const row = await env.DB.prepare(`INSERT INTO \`${table}\` (key, count, expires_at) VALUES (?, 1, ?)
-            ON CONFLICT(key) DO UPDATE SET
-                count = CASE WHEN expires_at <= ? THEN 1 ELSE count + 1 END,
-                expires_at = CASE WHEN expires_at <= ? THEN excluded.expires_at ELSE expires_at END
-            WHERE expires_at <= ? OR count < ? RETURNING count, expires_at`)
-            .bind(key, now + WINDOW_SECONDS, now, now, now, MAX_ATTEMPTS)
-            .first<{ count: number; expires_at: number }>();
+        const row = await reserve().catch(async (error: unknown) => {
+            if (!(error instanceof Error) || !error.message.includes(`no such table: ${table}`)) throw error;
+            await setupLoginLimits({ DB: db, PROJECT_NAME: env.PROJECT_NAME });
+            return reserve();
+        });
         if (row) {
-            await env.DB.prepare(`DELETE FROM \`${table}\` WHERE key IN
+            await db.prepare(`DELETE FROM \`${table}\` WHERE key IN
                 (SELECT key FROM \`${table}\` WHERE expires_at <= ? LIMIT 100)`)
                 .bind(now).run();
             return { allowed: true, remaining: MAX_ATTEMPTS - row.count, retryAfter: 0, key, ...row };
         }
-        const blocked = await env.DB.prepare(`SELECT expires_at FROM \`${table}\` WHERE key = ?`).bind(key).first<{ expires_at: number }>();
-        const expires_at = blocked?.expires_at ?? now + WINDOW_SECONDS;
+        const blocked = await db.prepare(`SELECT expires_at FROM \`${table}\` WHERE key = ?`).bind(key).first<{ expires_at: number }>();
+        const expires_at = blocked?.expires_at ?? now;
         return { allowed: false, remaining: 0, retryAfter: Math.max(1, expires_at - now), key, count: MAX_ATTEMPTS, expires_at };
     } catch (error: unknown) {
         console.error('[SelfCloak] Rate limit check error:', error instanceof Error ? error.message : String(error));

@@ -11,13 +11,6 @@ type Stats = {
   topReasons: { reason: string; count: number }[]
 }
 
-export type DatabaseStatus = {
-  configured: boolean
-  connected?: boolean
-  error?: string
-  tables?: { visits: boolean; openpages: boolean }
-}
-
 type LogPage = { logs: VisitLog[]; count: number }
 type Result = {
   key: string

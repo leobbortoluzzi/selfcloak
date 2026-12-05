@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react"
-import { Activity, ArrowRight, Database, ShieldCheck } from "lucide-react"
+import { Activity, AlertCircle, ArrowRight, Database, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { adminApi, errorMessage, SESSION_EXPIRED } from "@/lib/admin-api"
+import { adminApi, AdminApiError, errorMessage, SESSION_EXPIRED } from "@/lib/admin-api"
+import type { InstallationIssue } from "../worker/maintenance-contract"
 import { Workspace } from "@/components/workspace"
 import { ThemeToggle } from "@/components/theme-toggle"
 
@@ -12,8 +13,15 @@ type Status = {
   panelOnly: boolean
 }
 
+const installationHelp: Record<InstallationIssue, { title: string; next: string }> = {
+  D1_NOT_BOUND: { title: "D1 is not bound", next: "Open your Worker’s Bindings settings in Cloudflare and attach your database as DB. Then check again." },
+  D1_UNAVAILABLE: { title: "D1 is unavailable", next: "Check that the bound database still exists and is accessible to the Worker. Then try again." },
+  SECRET_NOT_CONFIGURED: { title: "Session secret is missing", next: "Add SECRET under Variables and Secrets in your Worker settings. Keep this value private and reuse it on redeploys." },
+  CONFIG_UNAVAILABLE: { title: "Configuration unavailable", next: "D1 responded, but the Worker could not load or initialize its settings. Review the Worker logs before changing the database binding." },
+}
+
 export default function App() {
-  const [result, setResult] = useState<{ status?: Status; error?: string }>()
+  const [result, setResult] = useState<{ status?: Status; error?: string; code?: string }>()
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -24,7 +32,7 @@ export default function App() {
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
-          setResult({ error: errorMessage(error) })
+          setResult({ error: errorMessage(error), code: error instanceof AdminApiError ? error.code : undefined })
       })
     return () => controller.abort()
   }, [attempt])
@@ -63,6 +71,9 @@ export default function App() {
   }
 
   const status = result?.status
+  const help = result?.code && Object.hasOwn(installationHelp, result.code)
+    ? installationHelp[result.code as InstallationIssue]
+    : undefined
   return (
     <main className="auth-layout">
       <div className="auth-intro">
@@ -94,12 +105,13 @@ export default function App() {
         </div>
         {!status ? (
           <section className="auth-card">
-            <p className="eyebrow">ADMIN ACCESS</p>
-            <h1>{result ? "Workspace unavailable" : "Connecting…"}</h1>
+            <p className="eyebrow">INSTALLATION CHECK</p>
+            <h1>{result ? (help?.title ?? "Workspace unavailable") : "Connecting…"}</h1>
             {result?.error ? (
               <>
                 <div className="error" role="alert">
-                  {result.error}
+                  <AlertCircle size={16} aria-hidden="true" />
+                  <span>{help?.next ?? result.error}</span>
                 </div>
                 <Button
                   onClick={() => {
@@ -156,11 +168,22 @@ function SignIn({
   const [error, setError] = useState(initialError)
   const [mismatch, setMismatch] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [cooldown, setCooldown] = useState<{ until: number; seconds: number }>()
   const creating = setup && !created
+
+  const deadline = cooldown?.until
+  useEffect(() => {
+    if (deadline === undefined) return
+    const timer = window.setInterval(() => {
+      const seconds = Math.ceil((deadline - Date.now()) / 1000)
+      setCooldown(seconds > 0 ? { until: deadline, seconds } : undefined)
+    }, 250)
+    return () => window.clearInterval(timer)
+  }, [deadline])
 
   async function authenticate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy) return
+    if (busy || cooldown) return
     const data = new FormData(event.currentTarget)
     const password = String(data.get("password") ?? "")
     if (creating && password !== data.get("confirm")) {
@@ -186,7 +209,16 @@ function SignIn({
       await adminApi("login", { method: "POST", body })
       onAuthenticated()
     } catch (reason) {
-      setError(errorMessage(reason))
+      if (reason instanceof AdminApiError && reason.status === 429 && reason.code === "LOGIN_RATE_LIMITED") {
+        const seconds = reason.retryAfter
+        if (seconds && Number.isSafeInteger(seconds) && seconds > 0) {
+          setCooldown({ until: Date.now() + seconds * 1000, seconds })
+        } else {
+          setError(errorMessage(reason))
+        }
+      } else {
+        setError(errorMessage(reason))
+      }
     } finally {
       setBusy(false)
     }
@@ -203,6 +235,12 @@ function SignIn({
           ? "Use your Worker’s setup token to create the administrator account."
           : "Open your private SelfCloak workspace."}
       </p>
+      {cooldown && (
+        <div className="notice login-cooldown">
+          <AlertCircle aria-hidden="true" />
+          <span><strong role="alert">Too many login attempts.</strong> Try again in <span aria-live="off">{Math.floor(cooldown.seconds / 60)}:{String(cooldown.seconds % 60).padStart(2, "0")}</span>.</span>
+        </div>
+      )}
       {error && (
         <div className="error" role="alert">
           {error}
@@ -275,7 +313,7 @@ function SignIn({
             </label>
           )}
         </fieldset>
-        <Button type="submit" className="auth-submit" disabled={busy}>
+        <Button type="submit" className="auth-submit" disabled={busy || !!cooldown}>
           {busy ? "Please wait…" : creating ? "Create account" : "Sign in"}
           <ArrowRight aria-hidden="true" />
         </Button>

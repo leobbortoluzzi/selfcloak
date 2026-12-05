@@ -15,11 +15,19 @@ export const SESSION_EXPIRED = "selfcloak:session-expired"
 export class AdminApiError extends Error {
   readonly status: number
   readonly sql?: string
+  readonly code?: string
+  readonly retryAfter?: number
 
-  constructor(message: string, status: number, sql?: string) {
+  constructor(
+    message: string,
+    status: number,
+    details?: { sql?: string; code?: string; retryAfter?: number }
+  ) {
     super(message)
     this.status = status
-    this.sql = sql
+    this.sql = details?.sql
+    this.code = details?.code
+    this.retryAfter = details?.retryAfter
   }
 }
 
@@ -63,7 +71,13 @@ export async function adminApi<Result>(
         ? data.error
         : `Request failed (${response.status})`,
       response.status,
-      typeof data?.sql === "string" ? data.sql : undefined
+      {
+        sql: typeof data?.sql === "string" ? data.sql : undefined,
+        code: typeof data?.code === "string" ? data.code : undefined,
+        retryAfter: response.status === 429
+          ? Number(response.headers.get("Retry-After") ?? data?.retryAfter)
+          : undefined,
+      }
     )
   }
   return data as Result
